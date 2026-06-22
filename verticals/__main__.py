@@ -265,6 +265,87 @@ def cmd_run(args):
     print(f"\n  Done! {url}")
 
 
+def cmd_real(args):
+    """Real content: API trending + browser recording + video."""
+    import json, time
+    from .content_sources import fetch_real_content, pick_best_topic
+    from .browser_recorder import record_topic_screenshots
+    from .state import PipelineState
+    from pathlib import Path
+    
+    job_id = str(int(time.time()))
+    lang = getattr(args, "lang", "en")
+    niche_name = getattr(args, "niche", "tech")
+    dry_run = getattr(args, "dry_run", False)
+    
+    print(f"\n  🎬 Real Content [niche: {niche_name}]\n")
+    
+    # 1. Fetch real trending content
+    print("  📡 Fetching real content...")
+    items = fetch_real_content(getattr(args, "topic", "tech"))
+    best = pick_best_topic(items) if items else None
+    if not best:
+        print("  ❌ No content found")
+        return
+    
+    print(f"  📰 {best['title']}\n  🔗 {best['source']}: {best['url']}")
+    
+    # 2. Record browser screenshots
+    shots = []
+    if best.get('url'):
+        shots = record_topic_screenshots(best, niche_name)
+    
+    # 3. Script from real content
+    script = f"Here's what's trending right now. {best['title']}. This is getting attention on {best['source']}. Check the full story at the link. Subscribe for daily updates."
+    
+    # 4. Create draft
+    draft = {
+        'job_id': job_id,
+        'news': best['title'],
+        'script': script,
+        'youtube_title': best['title'][:95],
+        'youtube_description': f"Trending on {best['source']}: {best['title']}\n\nSource: {best['url']}",
+        'youtube_tags': 'tech,trending,' + best['source'].lower().replace(' ',''),
+        'broll_prompts': [best['title']] * 3,
+        'browser_shots': [str(s) for s in shots],
+        'niche': niche_name,
+        'source_url': best.get('url', ''),
+    }
+    
+    DRAFTS_DIR.mkdir(parents=True, exist_ok=True)
+    draft_path = DRAFTS_DIR / f"{job_id}.json"
+    state = PipelineState(draft)
+    state.complete_stage("research")
+    state.complete_stage("draft")
+    
+    # Save browser shots as b-roll if we have them
+    if shots:
+        state.complete_stage("broll", {"frames": [str(s) for s in shots]})
+    
+    state.save(draft_path)
+    print(f"\n  💾 Draft saved")
+    if dry_run:
+        return
+    
+    # 5. Produce (voiceover, captions, music, assembly)
+    p = argparse.Namespace()
+    p.draft = str(draft_path)
+    p.lang = lang
+    p.script = None
+    p.force = False
+    p.voice = getattr(args, "voice", None)
+    video_path = cmd_produce(p)
+    
+    # 6. Upload
+    u = argparse.Namespace()
+    u.draft = str(draft_path)
+    u.lang = lang
+    u.force = False
+    url = cmd_upload(u)
+    
+    print(f"\n  ✅ LIVE: {url}")
+
+
 def cmd_topics(args):
     from .topics import TopicEngine
 
@@ -409,6 +490,15 @@ def main():
     p_run.add_argument("--context", default="")
     p_run.add_argument("--discover", action="store_true")
     p_run.add_argument("--auto-pick", action="store_true")
+    p_run.add_argument("--real", action="store_true", help="Use real content from APIs + browser recording")
+
+    # real (real content pipeline)
+    p_real = sub.add_parser("real", help="Real content from APIs + browser recording")
+    p_real.add_argument("--topic", default="tech", help="Search topic (AI, tech, business)")
+    p_real.add_argument("--niche", default="tech", help=niche_help)
+    p_real.add_argument("--voice", default=None, help="TTS: edge, elevenlabs, 60db, say")
+    p_real.add_argument("--lang", default="en", choices=["en", "hi", "es", "pt", "de", "fr", "ja", "ko"])
+    p_real.add_argument("--dry-run", action="store_true")
 
     # topics
     p_topics = sub.add_parser("topics", help="Discover trending topics")
@@ -475,6 +565,8 @@ def main():
         cmd_upload(args)
     elif args.cmd == "run":
         cmd_run(args)
+    elif args.cmd == "real":
+        cmd_real(args)
     elif args.cmd == "topics":
         cmd_topics(args)
 

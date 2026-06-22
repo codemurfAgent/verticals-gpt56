@@ -224,6 +224,10 @@ def get_60db_key() -> str:
     return _get_key("SIXTYDB_API_KEY")
 
 
+def get_groq_key() -> str:
+    return _get_key("GROQ_API_KEY")
+
+
 def get_gemini_key() -> str:
     return _get_key("GEMINI_API_KEY")
 

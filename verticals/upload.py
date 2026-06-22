@@ -45,7 +45,7 @@ def upload_to_youtube(
             "defaultLanguage": lang,
             "defaultAudioLanguage": lang,
         },
-        "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
+        "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
     }
 
     media = MediaFileUpload(str(video_path), chunksize=-1, resumable=True)
@@ -62,22 +62,32 @@ def upload_to_youtube(
 
     # Upload SRT if available
     if srt_path and srt_path.exists():
-        try:
-            youtube.captions().insert(
-                part="snippet",
-                body={
-                    "snippet": {
-                        "videoId": video_id,
-                        "language": lang,
-                        "name": lang.upper(),
-                        "isDraft": False,
-                    }
-                },
-                media_body=MediaFileUpload(str(srt_path), mimetype="application/octet-stream"),
-            ).execute()
-            log("Captions uploaded.")
-        except Exception as e:
-            log(f"Caption upload failed: {e}")
+        # Check that the token has the right scope for captions
+        scopes = getattr(creds, 'scopes', [])
+        has_caption_scope = any('youtube.force-ssl' in s or 'youtube' == s.split('/')[-1]
+                                for s in scopes)
+        if not has_caption_scope:
+            log(
+                "Caption upload skipped: OAuth token lacks youtube.force-ssl scope. "
+                "Re-run: python3 scripts/setup_youtube_oauth.py"
+            )
+        else:
+            try:
+                youtube.captions().insert(
+                    part="snippet",
+                    body={
+                        "snippet": {
+                            "videoId": video_id,
+                            "language": lang,
+                            "name": lang.upper(),
+                            "isDraft": False,
+                        }
+                    },
+                    media_body=MediaFileUpload(str(srt_path), mimetype="application/octet-stream"),
+                ).execute()
+                log("Captions uploaded.")
+            except Exception as e:
+                log(f"Caption upload failed: {e}")
 
     # Upload thumbnail if available
     if thumbnail_path and thumbnail_path.exists():

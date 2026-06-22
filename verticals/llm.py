@@ -13,6 +13,7 @@ from .config import (
     get_anthropic_key,
     get_claude_backend,
     get_gemini_key,
+    get_groq_key,
     get_minimax_key,
     call_claude_cli,
 )
@@ -39,6 +40,8 @@ def get_provider(name: str | None = None) -> str:
         return from_cfg
 
     # Auto-detect: try providers in preference order
+    if get_groq_key():
+        return "groq"
     if get_anthropic_key():
         return "claude"
     if get_gemini_key():
@@ -57,7 +60,7 @@ def get_provider(name: str | None = None) -> str:
 
     raise RuntimeError(
         "No LLM provider found. Set one of:\n"
-        "  ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY\n"
+        "  ANTHROPIC_API_KEY, GROQ_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY\n"
         "  Or install Ollama with a model pulled\n"
         "  Or install Claude Code with a Max subscription"
     )
@@ -94,6 +97,8 @@ def call_llm(prompt: str, provider: str | None = None, max_tokens: int = 1500) -
         return call_claude_cli(prompt, max_tokens=max_tokens)
     elif provider == "gemini":
         return _call_gemini(prompt, max_tokens)
+    elif provider == "groq":
+        return _call_groq(prompt, max_tokens)
     elif provider == "minimax":
         return _call_minimax(prompt, max_tokens)
     elif provider == "openai":
@@ -190,6 +195,45 @@ def _call_gemini(prompt: str, max_tokens: int) -> str:
     if not text:
         raise RuntimeError("Empty response from Gemini")
     return text
+
+
+def _call_groq(prompt: str, max_tokens: int) -> str:
+    """Call Groq via OpenAI-compatible API (free, fast).
+
+    Uses GROQ_API_KEY from env or config. Defaults to llama-3.1-8b-instant
+    which is the fastest free model on Groq.
+    """
+    import requests
+
+    api_key = get_groq_key()
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY not set")
+
+    model = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant")
+    base_url = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+
+    r = requests.post(
+        f"{base_url}/chat/completions",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": 0.7,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        timeout=60,
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"Groq API {r.status_code}: {r.text[:300]}")
+
+    data = r.json()
+    content = data["choices"][0]["message"]["content"].strip()
+    if not content:
+        raise RuntimeError("Empty response from Groq")
+    return content
 
 
 def _call_openai(prompt: str, max_tokens: int) -> str:
